@@ -163,7 +163,8 @@ function createApp({ stripe, mailer, store, config, instagram = null, merch = nu
       return res.status(400).send('Bad signature');
     }
     try {
-      if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.expired') await settle(event.data.object);
+      // async_payment_succeeded: a bank payment (if one is ever turned on) is paid days after the checkout completes.
+      if (['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.expired'].includes(event.type)) await settle(event.data.object);
     } catch (err) {
       log.error('Webhook handling failed:', err.message);
       return res.status(500).send('Try again'); // Stripe retries
@@ -380,7 +381,8 @@ function createApp({ stripe, mailer, store, config, instagram = null, merch = nu
     return store.updateOrder(order.id, { status: 'live', approvedAt: now.toISOString(), until: ad.until });
   }));
   admin.post('/api/orders/:id/reject', fromAdminPage, (req, res) => act(req, res, 'paid', async (order) => {
-    if (order.paymentIntent) await stripe.refunds.create({ payment_intent: order.paymentIntent });
+    // The key makes a double-click (or a retry after a timeout) one refund, not two.
+    if (order.paymentIntent) await stripe.refunds.create({ payment_intent: order.paymentIntent }, { idempotencyKey: `refund-${order.id}` });
     return store.updateOrder(order.id, { status: 'refunded', refundedAt: new Date().toISOString() });
   }));
   admin.post('/api/orders/:id/remove', fromAdminPage, (req, res) => act(req, res, 'live', async (order) => {

@@ -10,13 +10,22 @@ const express = require('express');
 const STRIPE_API = { apiVersion: '2023-10-16' };
 const PRODUCTS_TTL = 10 * 60 * 1000;
 
+const keyMode = (key, prefixes) => { const m = new RegExp(`^(?:${prefixes})_(test|live)_`).exec(key || ''); return m ? m[1] : ''; };
+function keysMatch(env) {
+  const pk = keyMode(env.STRIPE_PUBLISHABLE_KEY, 'pk');
+  const sk = keyMode(env.STRIPE_SECRET_KEY, 'sk|rk');
+  return Boolean(pk) && (!sk || pk === sk);
+}
+
 function readMerchConfig(env) {
   const shipping = Number(env.MERCH_SHIPPING ?? 6);
   return {
     token: env.PRINTFUL_API_TOKEN || '',
     storeId: env.PRINTFUL_STORE_ID || '', // only for a token that covers every store on the account
     // Only a pk_ key is ever sent to browsers. A secret key pasted here by mistake is never served, and the shop stays closed.
-    publishableKey: /^pk_(test|live)_/.test(env.STRIPE_PUBLISHABLE_KEY || '') ? env.STRIPE_PUBLISHABLE_KEY : '',
+    // It also has to be from the same mode as the secret key: a pk_test_ key with an sk_live_ key (half-switched to
+    // live) can't open a live checkout, so the shop stays closed until both match.
+    publishableKey: keysMatch(env) ? env.STRIPE_PUBLISHABLE_KEY : '',
     shipping: Number.isFinite(shipping) && shipping >= 0 ? shipping : 6, // one flat rate, in dollars
     countries: (env.MERCH_COUNTRIES || 'US').split(',').map((c) => c.trim().toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)),
     // Test payments make draft orders in Printful (nothing gets printed or charged). Live payments are confirmed
@@ -147,7 +156,9 @@ function merchRoutes({ stripe, printful, stripeReady, merchConfig: mc, log = con
         phone_number_collection: { enabled: true },
         metadata: { kind: 'merch', variant: String(variant.id), quantity: String(quantity), item: `${product.name} (${variant.name})`.slice(0, 450) }
       }, STRIPE_API);
-      res.json({ clientSecret: session.client_secret, sessionId: session.id });
+      // The key goes with every checkout, so a browser holding an older copy of the shop (from before a key change) still
+      // opens it with the right one.
+      res.json({ clientSecret: session.client_secret, sessionId: session.id, publishableKey: mc.publishableKey });
     } catch (err) {
       log.error('Error creating merch checkout:', err.message);
       res.status(500).json({ error: 'Checkout is having a moment. Please try again.' });
@@ -249,4 +260,4 @@ function merchRoutes({ stripe, printful, stripeReady, merchConfig: mc, log = con
   return { router: mount, fulfil, sync, products };
 }
 
-module.exports = { merchRoutes, printfulClient, readMerchConfig, shapeProduct, externalId };
+module.exports = { merchRoutes, printfulClient, readMerchConfig, shapeProduct, externalId, keysMatch };

@@ -125,7 +125,7 @@ test('a paid checkout becomes one Printful order (a draft in test mode) and emai
 });
 
 test('live keys confirm the Printful order straight away', async (t) => {
-  const s = setup({ STRIPE_SECRET_KEY: 'sk_live_1' }); t.after(() => s.server.close());
+  const s = setup({ STRIPE_SECRET_KEY: 'sk_live_1', STRIPE_PUBLISHABLE_KEY: 'pk_live_1' }); t.after(() => s.server.close());
   await post(s.base, '/merch/checkout', { variant: 101 });
   s.pay('cs_test_m1');
   await post(s.base, '/merch/confirm', { sessionId: 'cs_test_m1' });
@@ -169,4 +169,12 @@ test('a secret key in STRIPE_PUBLISHABLE_KEY is never sent to browsers', async (
   const body = await (await fetch(s.base + '/merch')).text();
   assert.doesNotMatch(body, /sk_test_oops/);
   assert.deepEqual(JSON.parse(body), { open: false, products: [] });
+});
+
+test('the shop stays closed while the publishable and secret keys are from different modes', () => {
+  assert.equal(readMerchConfig({ STRIPE_SECRET_KEY: 'sk_live_1', STRIPE_PUBLISHABLE_KEY: 'pk_test_1' }).publishableKey, '');
+  assert.equal(readMerchConfig({ STRIPE_SECRET_KEY: 'sk_test_1', STRIPE_PUBLISHABLE_KEY: 'pk_live_1' }).publishableKey, '');
+  assert.equal(readMerchConfig({ STRIPE_SECRET_KEY: 'rk_live_1', STRIPE_PUBLISHABLE_KEY: 'pk_live_1' }).publishableKey, 'pk_live_1');
+  assert.equal(readMerchConfig({ STRIPE_SECRET_KEY: 'sk_live_1', STRIPE_PUBLISHABLE_KEY: 'pk_live_1' }).publishableKey, 'pk_live_1');
+  assert.equal(readMerchConfig({ STRIPE_SECRET_KEY: 'sk_live_1', STRIPE_PUBLISHABLE_KEY: 'sk_live_1' }).publishableKey, '');
 });
